@@ -248,15 +248,15 @@ func resAndRateToCRF(res, rate int) int {
 	case res >= 720:
 		return rateToCrfWithThreshold(rate, 1_000_000)
 	default:
-		return 30
+		return 27
 	}
 }
 
 func rateToCrfWithThreshold(rate, threshold int) int {
 	if rate >= threshold {
-		return 30
+		return 27
 	} else {
-		return 31
+		return 28
 	}
 }
 
