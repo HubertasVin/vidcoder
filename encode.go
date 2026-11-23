@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -124,11 +125,12 @@ func buildFFmpegArgs(cfg config, rec recommendedParams, _ int) ([]string, error)
 
 	args = append(args, "-map", "0:a?")
 
-	subMaps, err := subtitleStreamMaps(cfg.InputPath)
+	subStreams, subMaps, err := subtitleStreamSelection(cfg.InputPath)
 	if err != nil {
 		return nil, err
 	}
 	args = append(args, subMaps...)
+	args = append(args, subtitleMetadataArgs(subStreams)...)
 
 	filters, err := buildVideoFilters(cfg)
 	if err != nil {
@@ -222,21 +224,33 @@ var matroskaSupportedSubCodecs = map[string]bool{
 	"webvtt":            true,
 }
 
-func subtitleStreamMaps(input string) ([]string, error) {
-	codecs, err := getSubtitleStreamCodecs(input)
+// subtitleStreamSelection returns the subtitle streams that can be copied into
+// the output, in output order, together with the -map arguments that select
+// them. The returned slice order matches the output subtitle stream ordinals
+// used by -metadata:s:s:N.
+func subtitleStreamSelection(input string) ([]subtitleStream, []string, error) {
+	streams, err := getSubtitleStreams(input)
 	if err != nil {
-		return []string{"-map", "0:s?"}, nil
+		return nil, []string{"-map", "0:s?"}, nil
 	}
 
+	sort.Slice(streams, func(i, j int) bool { return streams[i].Index < streams[j].Index })
+
+	kept := make([]subtitleStream, 0, len(streams))
 	var maps []string
-	for idx, codec := range codecs {
-		if matroskaSupportedSubCodecs[codec] {
-			maps = append(maps, "-map", fmt.Sprintf("0:%d", idx))
-		} else {
-			fmt.Fprintf(os.Stderr, "Skipping unsupported subtitle stream %d (%s)\n", idx, codec)
+	for _, stream := range streams {
+		if !matroskaSupportedSubCodecs[stream.CodecName] {
+			fmt.Fprintf(os.Stderr, "Skipping unsupported subtitle stream %d (%s)\n", stream.Index, stream.CodecName)
+			continue
 		}
+		if subtitleStreamUnidentified(stream) {
+			fmt.Fprintf(os.Stderr, "Skipping unidentified subtitle stream %d (no language tag or title)\n", stream.Index)
+			continue
+		}
+		kept = append(kept, stream)
+		maps = append(maps, "-map", fmt.Sprintf("0:%d", stream.Index))
 	}
-	return maps, nil
+	return kept, maps, nil
 }
 
 func videoStreamMaps(input string) ([]string, error) {
