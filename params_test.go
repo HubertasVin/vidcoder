@@ -151,6 +151,7 @@ func TestParseContentType(t *testing.T) {
 		{"live-action", contentLiveAction, false},
 		{"animation", contentAnimation, false},
 		{"old-animation", contentOldAnimation, false},
+		{"live-action-grainy", contentLiveActionGrainy, false},
 		{"anime", "", true},
 		{"old_animation", "", true},
 		{"Animation", "", true},
@@ -413,6 +414,7 @@ func TestContentTypeProfiles(t *testing.T) {
 	assert.True(t, contentAnimation.isAnimation())
 	assert.True(t, contentOldAnimation.isAnimation())
 	assert.False(t, contentLiveAction.isAnimation())
+	assert.False(t, contentLiveActionGrainy.isAnimation())
 
 	crf, pinned := contentAnimation.profileCRF()
 	assert.True(t, pinned)
@@ -423,6 +425,10 @@ func TestContentTypeProfiles(t *testing.T) {
 	assert.Equal(t, 36, crf)
 
 	_, pinned = contentLiveAction.profileCRF()
+	assert.False(t, pinned)
+
+	// Denoising is orthogonal to CRF: grainy live action keeps the derived value.
+	_, pinned = contentLiveActionGrainy.profileCRF()
 	assert.False(t, pinned)
 }
 

@@ -23,9 +23,10 @@ const (
 type contentType string
 
 const (
-	contentLiveAction   contentType = "live-action"
-	contentAnimation    contentType = "animation"
-	contentOldAnimation contentType = "old-animation"
+	contentLiveAction       contentType = "live-action"
+	contentLiveActionGrainy contentType = "live-action-grainy"
+	contentAnimation        contentType = "animation"
+	contentOldAnimation     contentType = "old-animation"
 )
 
 const (
@@ -65,8 +66,10 @@ func parseContentType(s string) (contentType, error) {
 		return contentAnimation, nil
 	case string(contentOldAnimation):
 		return contentOldAnimation, nil
+	case string(contentLiveActionGrainy):
+		return contentLiveActionGrainy, nil
 	default:
-		return "", fmt.Errorf("invalid content type: %s (valid: animation, old-animation, live-action)", s)
+		return "", fmt.Errorf("invalid content type: %s (valid: live-action, live-action-grainy, animation, old-animation)", s)
 	}
 }
 

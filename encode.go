@@ -199,11 +199,11 @@ func buildVideoFilters(cfg config) ([]string, error) {
 			fmt.Sprintf("scale=trunc(iw*%s/2)*2:trunc(ih*%s/2)*2", scaleText, scaleText))
 	}
 
-	if cfg.Denoise {
-		filters = append(filters,
-			"nlmeans=s=15:p=7:pc=5:r=3:rc=3",
-			"unsharp=3:3:1.5",
-		)
+	if cfg.ContentType == contentLiveActionGrainy {
+		// Denoise only. The unsharp that used to follow it re-added the
+		// detail the filter just removed, which made grainy sources encode
+		// larger instead of smaller.
+		filters = append(filters, "nlmeans=s=15:p=7:pc=5:r=3:rc=3")
 	}
 
 	return filters, nil

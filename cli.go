@@ -43,7 +43,6 @@ type config struct {
 
 	TwoPass          bool
 	CompressedSource bool
-	Denoise          bool
 
 	encoderRaw     string
 	encoderSet     bool
@@ -177,7 +176,7 @@ func newFlagSet(cfg *config, output io.Writer) (*pflag.FlagSet, *bool) {
 	fs.BoolVar(&cfg.UseRecommendedVideo, "recommended-video", false, "recommended video settings")
 	fs.BoolVar(&cfg.UseRecommendedAudio, "recommended-audio", false, "recommended audio settings")
 	fs.StringVar(&cfg.encoderRaw, "encoder", "", "video encoder (H264, AV1, HEVC)")
-	fs.StringVar(&cfg.contentTypeRaw, "content-type", "", "content profile: animation, old-animation or live-action (the animation profiles apply animation-specific tuning)")
+	fs.StringVar(&cfg.contentTypeRaw, "content-type", "", "content profile: live-action, live-action-grainy, animation, old-animation")
 	fs.StringVar(&cfg.AudioCodec, "audio-codec", "", "audio codec")
 	fs.StringVar(&cfg.VideoCRF, "crf", "", "video quality CRF value")
 	fs.StringVar(&cfg.VideoPreset, "preset", "", "video encoder preset")
@@ -187,7 +186,6 @@ func newFlagSet(cfg *config, output io.Writer) (*pflag.FlagSet, *bool) {
 	fs.StringVarP(&cfg.ExtraFFmpeg, "ffmpeg", "f", "", "additional ffmpeg arguments")
 	fs.BoolVar(&cfg.TwoPass, "two-pass", false, "use 2-pass encoding for better quality at same bitrate")
 	fs.BoolVar(&cfg.CompressedSource, "compressed-source", false, "source is already compressed; increase CRF and tune for compression artifacts")
-	fs.BoolVar(&cfg.Denoise, "denoise", false, "apply nlmeans and unsharp denoise filters")
 
 	return fs, &helpRequested
 }
