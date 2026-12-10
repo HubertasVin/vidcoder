@@ -16,10 +16,14 @@ func run(cfg config) error {
 	var rec recommendedParams
 	var err error
 	if cfg.UseRecommendedVideo || cfg.UseRecommendedAudio {
-		rec, err = getRecommendedParams(cfg.InputPath, cfg.CompressedSource, cfg.Encoder)
+		rec, err = getRecommendedParams(cfg.InputPath, cfg.CompressedSource, cfg.Encoder, cfg.ContentType)
 		if err != nil {
 			return err
 		}
+	}
+
+	if err := validateNoUpscale(cfg); err != nil {
+		return err
 	}
 
 	if err := os.MkdirAll(filepath.Dir(cfg.OutputPath), 0o755); err != nil {
@@ -162,14 +166,7 @@ func buildFFmpegArgs(cfg config, rec recommendedParams, _ int) ([]string, error)
 		args = append(args, "-c:a", cfg.AudioCodec)
 	}
 	if cfg.AudioBitrate != "" {
-		originalRate, probeErr := getAudioBitrate(cfg.InputPath)
-		targetBitrate, convErr := strconv.Atoi(cfg.AudioBitrate)
-		if convErr != nil {
-			fmt.Println(convErr)
-		}
-		if probeErr == nil && originalRate > 0 && originalRate >= targetBitrate {
-			args = append(args, "-b:a", cfg.AudioBitrate)
-		}
+		args = append(args, audioBitrateArgs(cfg.InputPath, cfg.AudioBitrate)...)
 	}
 	args = append(args, "-af", "aformat=channel_layouts=5.1|7.1|stereo|mono")
 	if cfg.UseRecommendedAudio && cfg.AudioCodec == "libopus" {

@@ -17,6 +17,59 @@ const (
 	encHEVC encoderType = "HEVC"
 )
 
+// contentType selects a tuning profile. The animation profile targets flat
+// colour, hard edges and long static shots; live-action keeps the generic
+// behaviour.
+type contentType string
+
+const (
+	contentLiveAction   contentType = "live-action"
+	contentAnimation    contentType = "animation"
+	contentOldAnimation contentType = "old-animation"
+)
+
+const (
+	animationCRF = 32
+	// oldAnimationCRF is for animation mastered from noise-heavy sources:
+	// SD-sourced upscales and grainy WEB-DLs, where bits go on reproducing
+	// grain, so CRF moves the rate far less than it does on clean cels.
+	oldAnimationCRF = 36
+	// animationGop keeps a longer keyframe interval
+	animationGop = 300
+	// animationQpScale compresses QP range, draining bits from flat regions
+	animationQpScale = "3"
+)
+
+// isAnimation reports whether the content is tuned with the animation profile.
+func (c contentType) isAnimation() bool {
+	return c == contentAnimation || c == contentOldAnimation
+}
+
+// profileCRF returns the fixed CRF for profiles that pin it, and false for
+// live-action, which derives CRF from resolution and source bitrate.
+func (c contentType) profileCRF() (int, bool) {
+	switch c {
+	case contentAnimation:
+		return animationCRF, true
+	case contentOldAnimation:
+		return oldAnimationCRF, true
+	}
+	return 0, false
+}
+
+func parseContentType(s string) (contentType, error) {
+	switch s {
+	case "", string(contentLiveAction):
+		return contentLiveAction, nil
+	case string(contentAnimation):
+		return contentAnimation, nil
+	case string(contentOldAnimation):
+		return contentOldAnimation, nil
+	default:
+		return "", fmt.Errorf("invalid content type: %s (valid: animation, old-animation, live-action)", s)
+	}
+}
+
 func parseEncoder(s string) (encoderType, error) {
 	switch s {
 	case "H264":
@@ -78,29 +131,30 @@ type recommendedParams struct {
 	HasVideoPrefs bool
 }
 
-func getRecommendedParams(input string, compressedSource bool, enc encoderType) (recommendedParams, error) {
+func getRecommendedParams(input string, compressedSource bool, enc encoderType, content contentType) (recommendedParams, error) {
 	var rec recommendedParams
 
-	crf, err := recommendCRF(input)
+	pixFmt, err := recommendPixFmt(input, enc)
 	if err != nil {
 		return rec, err
 	}
-	if compressedSource {
-		crf += 2
-	}
-	mappedCRF := enc.mapCRF(crf)
 
-	encParams, err := recommendEncoderParams(input, compressedSource, enc)
+	crf, err := recommendationCRF(input, compressedSource, content)
 	if err != nil {
 		return rec, err
 	}
-	rec.VideoArgs = append([]string{"-crf", strconv.Itoa(mappedCRF)}, encParams...)
+
+	encParams, err := recommendEncoderParams(compressedSource, enc, content, pixFmt)
+	if err != nil {
+		return rec, err
+	}
+	rec.VideoArgs = append([]string{"-crf", strconv.Itoa(enc.mapCRF(crf))}, encParams...)
+
+	if content.isAnimation() {
+		rec.VideoArgs = append(rec.VideoArgs, "-g", strconv.Itoa(animationGop))
+	}
 
 	rec.VideoPreset, err = recommendPreset(input, enc)
-	if err != nil {
-		return rec, err
-	}
-	pixFmt, err := recommendPixFmt(input)
 	if err != nil {
 		return rec, err
 	}
@@ -112,7 +166,28 @@ func getRecommendedParams(input string, compressedSource bool, enc encoderType) 
 	return rec, nil
 }
 
-func recommendPixFmt(input string) (string, error) {
+func recommendationCRF(input string, compressedSource bool, content contentType) (int, error) {
+	if crf, pinned := content.profileCRF(); pinned {
+		return crf, nil
+	}
+
+	crf, err := recommendCRF(input)
+	if err != nil {
+		return 0, err
+	}
+	if compressedSource {
+		crf += 2
+	}
+	return crf, nil
+}
+
+// recommendPixFmt returns the output pixel format. AV1/HEVC get 10-bit
+// preventing banding in fades/gradients. H.264 stays 8-bit.
+func recommendPixFmt(input string, enc encoderType) (string, error) {
+	if enc != encH264 {
+		return "yuv420p10le", nil
+	}
+
 	pixFmt, err := ffprobeOutput(input, ffprobeVideoPixelFormat)
 	if err != nil {
 		return "", err
@@ -124,21 +199,23 @@ func recommendPixFmt(input string) (string, error) {
 	return "", nil
 }
 
-func recommendEncoderParams(input string, compressedSource bool, enc encoderType) ([]string, error) {
+func recommendEncoderParams(compressedSource bool, enc encoderType, content contentType, pixFmt string) ([]string, error) {
 	switch enc {
 	case encAV1:
-		pixFmt, err := ffprobeOutput(input, ffprobeVideoPixelFormat)
-		if err != nil {
-			return nil, err
-		}
-		return recommendSVTAV1Args(pixFmt, compressedSource), nil
+		return recommendSVTAV1Args(pixFmt, compressedSource, content), nil
 	case encH264:
+		if content.isAnimation() {
+			return []string{"-tune", "animation"}, nil
+		}
 		tune := "film"
 		if compressedSource {
 			tune = "animation"
 		}
 		return []string{"-tune", tune}, nil
 	case encHEVC:
+		if content.isAnimation() {
+			return []string{"-tune", "animation"}, nil
+		}
 		tune := "grain"
 		if compressedSource {
 			tune = "animation"
@@ -148,16 +225,20 @@ func recommendEncoderParams(input string, compressedSource bool, enc encoderType
 	return nil, nil
 }
 
-func recommendSVTAV1Args(pixFmt string, compressedSource bool) []string {
-	if compressedSource {
-		svtParams := "tune=2:enable-variance-boost=1"
-		if is10Bit(pixFmt) {
-			svtParams += ":input-depth=10"
-		}
-		return []string{"-svtav1-params", svtParams}
+func recommendSVTAV1Args(pixFmt string, compressedSource bool, content contentType) []string {
+	svtParams := "tune=0"
+
+	if content.isAnimation() {
+		svtParams += ":qp-scale-compress-strength=" + animationQpScale
 	}
 
-	svtParams := "tune=0:enable-dlf=0:enable-cdef=0"
+	if compressedSource && !content.isAnimation() {
+		// Keep source detail in already-degraded live-action footage.
+		svtParams += ":enable-variance-boost=1"
+	} else if !compressedSource {
+		svtParams += ":enable-dlf=0:enable-cdef=0"
+	}
+
 	if is10Bit(pixFmt) {
 		svtParams += ":input-depth=10"
 	}

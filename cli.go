@@ -30,6 +30,8 @@ type config struct {
 	Encoder    encoderType
 	AudioCodec string
 
+	ContentType contentType
+
 	VideoCRF     string
 	VideoPreset  string
 	AudioBitrate string
@@ -43,9 +45,10 @@ type config struct {
 	CompressedSource bool
 	Denoise          bool
 
-	encoderRaw    string
-	encoderSet    bool
-	audioCodecSet bool
+	encoderRaw     string
+	encoderSet     bool
+	audioCodecSet  bool
+	contentTypeRaw string
 }
 
 func printUsage(w io.Writer) {
@@ -81,6 +84,18 @@ func parseArgs(args []string) (config, error) {
 			return cfg, err
 		}
 		cfg.Encoder = enc
+	}
+
+	content, err := parseContentType(cfg.contentTypeRaw)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.ContentType = content
+	if content.isAnimation() {
+		cfg.UseRecommendedVideo = true
+		if !cfg.encoderSet {
+			cfg.Encoder = encAV1
+		}
 	}
 
 	if cfg.ShowVersion {
@@ -129,6 +144,10 @@ func parseArgs(args []string) (config, error) {
 		}
 	}
 
+	if cfg.UseRecommendedAudio && cfg.AudioBitrate == "" {
+		cfg.AudioBitrate = recommendedAudioBitrate
+	}
+
 	if cfg.OutputPath == "" {
 		cfg.OutputPath = defaultOutputPath(cfg.InputPath)
 	}
@@ -158,10 +177,11 @@ func newFlagSet(cfg *config, output io.Writer) (*pflag.FlagSet, *bool) {
 	fs.BoolVar(&cfg.UseRecommendedVideo, "recommended-video", false, "recommended video settings")
 	fs.BoolVar(&cfg.UseRecommendedAudio, "recommended-audio", false, "recommended audio settings")
 	fs.StringVar(&cfg.encoderRaw, "encoder", "", "video encoder (H264, AV1, HEVC)")
+	fs.StringVar(&cfg.contentTypeRaw, "content-type", "", "content profile: animation, old-animation or live-action (the animation profiles apply animation-specific tuning)")
 	fs.StringVar(&cfg.AudioCodec, "audio-codec", "", "audio codec")
 	fs.StringVar(&cfg.VideoCRF, "crf", "", "video quality CRF value")
 	fs.StringVar(&cfg.VideoPreset, "preset", "", "video encoder preset")
-	fs.StringVar(&cfg.AudioBitrate, "audio-bitrate", "", "audio bitrate")
+	fs.StringVar(&cfg.AudioBitrate, "audio-bitrate", "", "audio bitrate (e.g. 96k); scaled up per channel count for surround sound")
 	fs.StringVar(&cfg.Resolution, "resolution", "", "output resolution (WxH)")
 	fs.StringVarP(&cfg.ScaleValue, "scale", "s", "", "scale factor (*2, /2, x1.5, 1.5)")
 	fs.StringVarP(&cfg.ExtraFFmpeg, "ffmpeg", "f", "", "additional ffmpeg arguments")

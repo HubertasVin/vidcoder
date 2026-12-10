@@ -14,6 +14,7 @@ const (
 	ffprobeAudioBitrate
 	ffprobeDuration
 	ffprobeVideoWidth
+	ffprobeVideoHeight
 	ffprobeVideoBitrate
 	ffprobeOutAudio
 )
@@ -33,6 +34,8 @@ var ffprobeOutput = func(input string, field ffprobeField) (string, error) {
 		args = append(args, "-show_entries", "format=duration")
 	case ffprobeVideoWidth:
 		args = append(args, "-select_streams", "v:0", "-show_entries", "stream=width")
+	case ffprobeVideoHeight:
+		args = append(args, "-select_streams", "v:0", "-show_entries", "stream=height")
 	case ffprobeVideoBitrate:
 		args = append(args, "-select_streams", "v:0", "-show_entries", "stream=bit_rate")
 	case ffprobeOutAudio:
@@ -74,6 +77,19 @@ func getWidth(input string) (int, error) {
 		return 0, nil
 	}
 	return width, nil
+}
+
+func getHeight(input string) (int, error) {
+	heightRaw, err := ffprobeOutput(input, ffprobeVideoHeight)
+	if err != nil {
+		return 0, err
+	}
+
+	height, err := strconv.Atoi(strings.TrimSpace(heightRaw))
+	if err != nil {
+		return 0, nil
+	}
+	return height, nil
 }
 
 func getDuration(input string) (float64, error) {
@@ -155,6 +171,23 @@ func getRealVideoBitrate(input string) (int, error) {
 	}
 
 	return 0, nil
+}
+
+func getAudioStreams(input string) ([]audioStream, error) {
+	args := []string{
+		"-v", "error",
+		"-select_streams", "a",
+		"-show_entries", "stream=index,channels,bit_rate",
+		"-of", "csv=p=0",
+		input,
+	}
+
+	res, err := runFfprobe(args...)
+	if err != nil {
+		return nil, err
+	}
+
+	return parseAudioStreams(res), nil
 }
 
 func getSubtitleStreams(input string) ([]subtitleStream, error) {

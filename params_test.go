@@ -39,9 +39,9 @@ func (m *MockFileInfo) Sys() any           { return nil }
 
 func TestParseEncoder(t *testing.T) {
 	tests := []struct {
-		input    string
-		want     encoderType
-		wantErr  bool
+		input   string
+		want    encoderType
+		wantErr bool
 	}{
 		{"H264", encH264, false},
 		{"AV1", encAV1, false},
@@ -92,13 +92,13 @@ func TestIs10Bit(t *testing.T) {
 }
 
 func TestResAndRateToCRF(t *testing.T) {
-	assert.Equal(t, 30, resAndRateToCRF(3840, 6_000_000))
-	assert.Equal(t, 30, resAndRateToCRF(3840, 5_000_000))
-	assert.Equal(t, 32, resAndRateToCRF(1920, 2_000_000))
-	assert.Equal(t, 35, resAndRateToCRF(1920, 1_000_000))
-	assert.Equal(t, 34, resAndRateToCRF(1280, 1_000_000))
-	assert.Equal(t, 36, resAndRateToCRF(1280, 500_000))
-	assert.Equal(t, 36, resAndRateToCRF(640, 500_000))
+	assert.Equal(t, 27, resAndRateToCRF(3840, 6_000_000))
+	assert.Equal(t, 27, resAndRateToCRF(3840, 5_000_000))
+	assert.Equal(t, 27, resAndRateToCRF(1920, 2_000_000))
+	assert.Equal(t, 28, resAndRateToCRF(1920, 1_000_000))
+	assert.Equal(t, 27, resAndRateToCRF(1280, 1_000_000))
+	assert.Equal(t, 28, resAndRateToCRF(1280, 500_000))
+	assert.Equal(t, 27, resAndRateToCRF(640, 500_000))
 }
 
 func TestGetVideoRateFromFfprobe(t *testing.T) {
@@ -141,65 +141,104 @@ func TestGetVideoRateFromSize(t *testing.T) {
 	mockFileInfo.AssertExpectations(t)
 }
 
-func TestGetPixFmt(t *testing.T) {
+func TestParseContentType(t *testing.T) {
+	tests := []struct {
+		input   string
+		want    contentType
+		wantErr bool
+	}{
+		{"", contentLiveAction, false},
+		{"live-action", contentLiveAction, false},
+		{"animation", contentAnimation, false},
+		{"old-animation", contentOldAnimation, false},
+		{"anime", "", true},
+		{"old_animation", "", true},
+		{"Animation", "", true},
+	}
+	for _, tt := range tests {
+		content, err := parseContentType(tt.input)
+		if tt.wantErr {
+			assert.Error(t, err)
+		} else {
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, content)
+		}
+	}
+}
+
+func TestRecommendPixFmtAlways10Bit(t *testing.T) {
+	// AV1 and HEVC get 10-bit output without probing the source at all.
+	for _, enc := range []encoderType{encAV1, encHEVC} {
+		pixFmt, err := recommendPixFmt("unused.mkv", enc)
+		assert.NoError(t, err)
+		assert.Equal(t, "yuv420p10le", pixFmt)
+	}
+}
+
+func TestRecommendPixFmtH264(t *testing.T) {
 	mockHelper := new(MockHelper)
 	originalFfprobeOutput := ffprobeOutput
 	ffprobeOutput = mockHelper.ffprobeOutput
 	defer func() { ffprobeOutput = originalFfprobeOutput }()
 
-	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil)
-	pixFmt, err := recommendPixFmt("input.mkv")
+	// 8-bit source stays 8-bit: High 10 H.264 has no hardware decode support.
+	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p", nil)
+	pixFmt, err := recommendPixFmt("input.mkv", encH264)
 	assert.NoError(t, err)
-	assert.Equal(t, "yuv420p10le", pixFmt)
+	assert.Equal(t, "", pixFmt)
 	mockHelper.AssertExpectations(t)
 }
 
 func TestRecommendEncoderParamsAV1(t *testing.T) {
-	mockHelper := new(MockHelper)
-	originalFfprobeOutput := ffprobeOutput
-	ffprobeOutput = mockHelper.ffprobeOutput
-	defer func() { ffprobeOutput = originalFfprobeOutput }()
-
-	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil)
-	params, err := recommendEncoderParams("input.mkv", false, encAV1)
+	params, err := recommendEncoderParams(false, encAV1, contentLiveAction, "yuv420p10le")
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"-svtav1-params", "tune=0:enable-dlf=0:enable-cdef=0:input-depth=10"}, params)
-	mockHelper.AssertExpectations(t)
 }
 
 func TestRecommendEncoderParamsAV1Compressed(t *testing.T) {
-	mockHelper := new(MockHelper)
-	originalFfprobeOutput := ffprobeOutput
-	ffprobeOutput = mockHelper.ffprobeOutput
-	defer func() { ffprobeOutput = originalFfprobeOutput }()
-
-	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil)
-	params, err := recommendEncoderParams("input.mkv", true, encAV1)
+	params, err := recommendEncoderParams(true, encAV1, contentLiveAction, "yuv420p10le")
 	assert.NoError(t, err)
-	assert.Equal(t, []string{"-svtav1-params", "tune=2:enable-variance-boost=1:input-depth=10"}, params)
-	mockHelper.AssertExpectations(t)
+	assert.Equal(t, []string{"-svtav1-params", "tune=0:enable-variance-boost=1:input-depth=10"}, params)
+}
+
+func TestRecommendEncoderParamsAV1Animation(t *testing.T) {
+	params, err := recommendEncoderParams(false, encAV1, contentAnimation, "yuv420p10le")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"-svtav1-params", "tune=0:qp-scale-compress-strength=3:enable-dlf=0:enable-cdef=0:input-depth=10"}, params)
+}
+
+func TestRecommendEncoderParamsAV1AnimationCompressed(t *testing.T) {
+	params, err := recommendEncoderParams(true, encAV1, contentAnimation, "yuv420p10le")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"-svtav1-params", "tune=0:qp-scale-compress-strength=3:input-depth=10"}, params)
 }
 
 func TestRecommendEncoderParamsH264(t *testing.T) {
-	params, err := recommendEncoderParams("", false, encH264)
+	params, err := recommendEncoderParams(false, encH264, contentLiveAction, "")
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"-tune", "film"}, params)
 }
 
 func TestRecommendEncoderParamsH264Compressed(t *testing.T) {
-	params, err := recommendEncoderParams("", true, encH264)
+	params, err := recommendEncoderParams(true, encH264, contentLiveAction, "")
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"-tune", "animation"}, params)
+}
+
+func TestRecommendEncoderParamsH264Animation(t *testing.T) {
+	params, err := recommendEncoderParams(false, encH264, contentAnimation, "")
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"-tune", "animation"}, params)
 }
 
 func TestRecommendEncoderParamsHEVC(t *testing.T) {
-	params, err := recommendEncoderParams("", false, encHEVC)
+	params, err := recommendEncoderParams(false, encHEVC, contentLiveAction, "")
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"-tune", "grain"}, params)
 }
 
 func TestRecommendEncoderParamsHEVCCompressed(t *testing.T) {
-	params, err := recommendEncoderParams("", true, encHEVC)
+	params, err := recommendEncoderParams(true, encHEVC, contentLiveAction, "")
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"-tune", "animation"}, params)
 }
@@ -212,13 +251,12 @@ func TestGetRecommendedParamsAV1(t *testing.T) {
 
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoBitrate).Return("2000000", nil)
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil).Times(2)
-	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil).Times(2)
 
-	rec, err := getRecommendedParams("input.mkv", false, encAV1)
+	rec, err := getRecommendedParams("input.mkv", false, encAV1, contentLiveAction)
 	assert.NoError(t, err)
 	assert.True(t, rec.HasVideoPrefs)
 	assert.Equal(t, "3", rec.VideoPreset)
-	assert.Equal(t, []string{"-crf", "32", "-svtav1-params", "tune=0:enable-dlf=0:enable-cdef=0:input-depth=10", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
+	assert.Equal(t, []string{"-crf", "27", "-svtav1-params", "tune=0:enable-dlf=0:enable-cdef=0:input-depth=10", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
 	mockHelper.AssertExpectations(t)
 }
 
@@ -230,15 +268,56 @@ func TestGetRecommendedParamsAV1Compressed(t *testing.T) {
 
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoBitrate).Return("2000000", nil)
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil)
-	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil).Times(2)
 
-	rec, err := getRecommendedParams("input.mkv", true, encAV1)
+	rec, err := getRecommendedParams("input.mkv", true, encAV1, contentLiveAction)
 	assert.NoError(t, err)
 	assert.True(t, rec.HasVideoPrefs)
 	assert.Equal(t, "3", rec.VideoPreset)
 	assert.Equal(t, []string{
-		"-crf", "34",
-		"-svtav1-params", "tune=2:enable-variance-boost=1:input-depth=10",
+		"-crf", "29",
+		"-svtav1-params", "tune=0:enable-variance-boost=1:input-depth=10",
+		"-pix_fmt", "yuv420p10le",
+	}, rec.VideoArgs)
+	mockHelper.AssertExpectations(t)
+}
+
+func TestGetRecommendedParamsAV1Animation(t *testing.T) {
+	mockHelper := new(MockHelper)
+	originalFfprobeOutput := ffprobeOutput
+	ffprobeOutput = mockHelper.ffprobeOutput
+	defer func() { ffprobeOutput = originalFfprobeOutput }()
+
+	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("720", nil)
+
+	rec, err := getRecommendedParams("input.mkv", false, encAV1, contentAnimation)
+	assert.NoError(t, err)
+	assert.True(t, rec.HasVideoPrefs)
+	assert.Equal(t, "3", rec.VideoPreset)
+	assert.Equal(t, []string{
+		"-crf", "32",
+		"-svtav1-params", "tune=0:qp-scale-compress-strength=3:enable-dlf=0:enable-cdef=0:input-depth=10",
+		"-g", "300",
+		"-pix_fmt", "yuv420p10le",
+	}, rec.VideoArgs)
+	mockHelper.AssertExpectations(t)
+}
+
+func TestGetRecommendedParamsAnimationFixesCRF(t *testing.T) {
+	mockHelper := new(MockHelper)
+	originalFfprobeOutput := ffprobeOutput
+	ffprobeOutput = mockHelper.ffprobeOutput
+	defer func() { ffprobeOutput = originalFfprobeOutput }()
+
+	// Animation must not consult source bitrate at all: the mock fails on any probe
+	// other than the preset lookup.
+	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil)
+
+	rec, err := getRecommendedParams("input.mkv", true, encAV1, contentAnimation)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{
+		"-crf", "32",
+		"-svtav1-params", "tune=0:qp-scale-compress-strength=3:input-depth=10",
+		"-g", "300",
 		"-pix_fmt", "yuv420p10le",
 	}, rec.VideoArgs)
 	mockHelper.AssertExpectations(t)
@@ -254,11 +333,11 @@ func TestGetRecommendedParamsH264(t *testing.T) {
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil).Times(2)
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil)
 
-	rec, err := getRecommendedParams("input.mkv", false, encH264)
+	rec, err := getRecommendedParams("input.mkv", false, encH264, contentLiveAction)
 	assert.NoError(t, err)
 	assert.True(t, rec.HasVideoPrefs)
 	assert.Equal(t, "slow", rec.VideoPreset)
-	assert.Equal(t, []string{"-crf", "20", "-tune", "film", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
+	assert.Equal(t, []string{"-crf", "15", "-tune", "film", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
 	mockHelper.AssertExpectations(t)
 }
 
@@ -272,11 +351,27 @@ func TestGetRecommendedParamsH264Compressed(t *testing.T) {
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil)
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil)
 
-	rec, err := getRecommendedParams("input.mkv", true, encH264)
+	rec, err := getRecommendedParams("input.mkv", true, encH264, contentLiveAction)
 	assert.NoError(t, err)
 	assert.True(t, rec.HasVideoPrefs)
 	assert.Equal(t, "slow", rec.VideoPreset)
-	assert.Equal(t, []string{"-crf", "22", "-tune", "animation", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
+	assert.Equal(t, []string{"-crf", "17", "-tune", "animation", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
+	mockHelper.AssertExpectations(t)
+}
+
+func TestGetRecommendedParamsH264Animation(t *testing.T) {
+	mockHelper := new(MockHelper)
+	originalFfprobeOutput := ffprobeOutput
+	ffprobeOutput = mockHelper.ffprobeOutput
+	defer func() { ffprobeOutput = originalFfprobeOutput }()
+
+	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("720", nil)
+	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p", nil)
+
+	rec, err := getRecommendedParams("input.mkv", false, encH264, contentAnimation)
+	assert.NoError(t, err)
+	// CRF 32 maps to 20 for H.264, and an 8-bit source stays 8-bit.
+	assert.Equal(t, []string{"-crf", "20", "-tune", "animation", "-g", "300"}, rec.VideoArgs)
 	mockHelper.AssertExpectations(t)
 }
 
@@ -288,13 +383,12 @@ func TestGetRecommendedParamsHEVC(t *testing.T) {
 
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoBitrate).Return("2000000", nil)
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil).Times(2)
-	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil)
 
-	rec, err := getRecommendedParams("input.mkv", false, encHEVC)
+	rec, err := getRecommendedParams("input.mkv", false, encHEVC, contentLiveAction)
 	assert.NoError(t, err)
 	assert.True(t, rec.HasVideoPrefs)
 	assert.Equal(t, "slow", rec.VideoPreset)
-	assert.Equal(t, []string{"-crf", "22", "-tune", "grain", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
+	assert.Equal(t, []string{"-crf", "17", "-tune", "grain", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
 	mockHelper.AssertExpectations(t)
 }
 
@@ -306,12 +400,48 @@ func TestGetRecommendedParamsHEVCCompressed(t *testing.T) {
 
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoBitrate).Return("2000000", nil)
 	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil)
-	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoPixelFormat).Return("yuv420p10le", nil)
 
-	rec, err := getRecommendedParams("input.mkv", true, encHEVC)
+	rec, err := getRecommendedParams("input.mkv", true, encHEVC, contentLiveAction)
 	assert.NoError(t, err)
 	assert.True(t, rec.HasVideoPrefs)
 	assert.Equal(t, "slow", rec.VideoPreset)
-	assert.Equal(t, []string{"-crf", "24", "-tune", "animation", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
+	assert.Equal(t, []string{"-crf", "19", "-tune", "animation", "-pix_fmt", "yuv420p10le"}, rec.VideoArgs)
+	mockHelper.AssertExpectations(t)
+}
+
+func TestContentTypeProfiles(t *testing.T) {
+	assert.True(t, contentAnimation.isAnimation())
+	assert.True(t, contentOldAnimation.isAnimation())
+	assert.False(t, contentLiveAction.isAnimation())
+
+	crf, pinned := contentAnimation.profileCRF()
+	assert.True(t, pinned)
+	assert.Equal(t, 32, crf)
+
+	crf, pinned = contentOldAnimation.profileCRF()
+	assert.True(t, pinned)
+	assert.Equal(t, 36, crf)
+
+	_, pinned = contentLiveAction.profileCRF()
+	assert.False(t, pinned)
+}
+
+func TestGetRecommendedParamsOldAnimation(t *testing.T) {
+	mockHelper := new(MockHelper)
+	originalFfprobeOutput := ffprobeOutput
+	ffprobeOutput = mockHelper.ffprobeOutput
+	defer func() { ffprobeOutput = originalFfprobeOutput }()
+
+	mockHelper.On("ffprobeOutput", "input.mkv", ffprobeVideoWidth).Return("1920", nil)
+
+	rec, err := getRecommendedParams("input.mkv", false, encAV1, contentOldAnimation)
+	assert.NoError(t, err)
+	assert.True(t, rec.HasVideoPrefs)
+	assert.Equal(t, []string{
+		"-crf", "36",
+		"-svtav1-params", "tune=0:qp-scale-compress-strength=3:enable-dlf=0:enable-cdef=0:input-depth=10",
+		"-g", "300",
+		"-pix_fmt", "yuv420p10le",
+	}, rec.VideoArgs)
 	mockHelper.AssertExpectations(t)
 }
