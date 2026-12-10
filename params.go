@@ -30,11 +30,11 @@ const (
 )
 
 const (
-	animationCRF = 32
+	animationCRF = 36
 	// oldAnimationCRF is for animation mastered from noise-heavy sources:
 	// SD-sourced upscales and grainy WEB-DLs, where bits go on reproducing
 	// grain, so CRF moves the rate far less than it does on clean cels.
-	oldAnimationCRF = 36
+	oldAnimationCRF = 40
 	// animationGop keeps a longer keyframe interval
 	animationGop = 300
 	// animationQpScale compresses QP range, draining bits from flat regions
