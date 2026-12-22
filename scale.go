@@ -49,6 +49,14 @@ func sourceDimensions(input string) (int, int, error) {
 	return width, height, nil
 }
 
+func outputWidth(cfg config, srcWidth int) (int, error) {
+	if cfg.Resolution == "" && cfg.ScaleValue == "" {
+		return srcWidth, nil
+	}
+	width, _, err := outputDimensions(cfg, srcWidth, 0)
+	return width, err
+}
+
 func outputDimensions(cfg config, srcWidth, srcHeight int) (int, int, error) {
 	if cfg.Resolution != "" {
 		parts := strings.Split(cfg.Resolution, "x")

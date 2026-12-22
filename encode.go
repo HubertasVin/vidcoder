@@ -16,7 +16,7 @@ func run(cfg config) error {
 	var rec recommendedParams
 	var err error
 	if cfg.UseRecommendedVideo || cfg.UseRecommendedAudio {
-		rec, err = getRecommendedParams(cfg.InputPath, cfg.CompressedSource, cfg.Encoder, cfg.ContentType)
+		rec, err = getRecommendedParams(cfg)
 		if err != nil {
 			return err
 		}

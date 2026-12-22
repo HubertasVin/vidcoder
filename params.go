@@ -35,6 +35,11 @@ const (
 	// SD-sourced upscales and grainy WEB-DLs, where bits go on reproducing
 	// grain, so CRF moves the rate far less than it does on clean cels.
 	oldAnimationCRF = 40
+	// animationHDCRFReduction lowers CRF for 1080p and up animation output,
+	// where fine detail needs more bits to stay clean.
+	animationHDCRFReduction = 4
+	// animationHDMinWidth is the output width from which animation CRF drops.
+	animationHDMinWidth = 1700
 	// animationGop keeps a longer keyframe interval
 	animationGop = 300
 	// animationQpScale compresses QP range, draining bits from flat regions
@@ -48,12 +53,17 @@ func (c contentType) isAnimation() bool {
 
 // profileCRF returns the fixed CRF for profiles that pin it, and false for
 // live-action, which derives CRF from resolution and source bitrate.
-func (c contentType) profileCRF() (int, bool) {
+// Animation output at 1080p and up gets a lower CRF.
+func (c contentType) profileCRF(outputWidth int) (int, bool) {
+	delta := 0
+	if outputWidth >= animationHDMinWidth {
+		delta = -animationHDCRFReduction
+	}
 	switch c {
 	case contentAnimation:
-		return animationCRF, true
+		return animationCRF + delta, true
 	case contentOldAnimation:
-		return oldAnimationCRF, true
+		return oldAnimationCRF + delta, true
 	}
 	return 0, false
 }
@@ -134,30 +144,39 @@ type recommendedParams struct {
 	HasVideoPrefs bool
 }
 
-func getRecommendedParams(input string, compressedSource bool, enc encoderType, content contentType) (recommendedParams, error) {
+func getRecommendedParams(cfg config) (recommendedParams, error) {
 	var rec recommendedParams
+	input := cfg.InputPath
 
-	pixFmt, err := recommendPixFmt(input, enc)
+	pixFmt, err := recommendPixFmt(input, cfg.Encoder)
 	if err != nil {
 		return rec, err
 	}
 
-	crf, err := recommendationCRF(input, compressedSource, content)
+	outWidth := 0
+	if cfg.ContentType.isAnimation() {
+		outWidth, err = recommendedOutputWidth(cfg)
+		if err != nil {
+			return rec, err
+		}
+	}
+
+	crf, err := recommendationCRF(input, cfg.CompressedSource, cfg.ContentType, outWidth)
 	if err != nil {
 		return rec, err
 	}
 
-	encParams, err := recommendEncoderParams(compressedSource, enc, content, pixFmt)
+	encParams, err := recommendEncoderParams(cfg.CompressedSource, cfg.Encoder, cfg.ContentType, pixFmt)
 	if err != nil {
 		return rec, err
 	}
-	rec.VideoArgs = append([]string{"-crf", strconv.Itoa(enc.mapCRF(crf))}, encParams...)
+	rec.VideoArgs = append([]string{"-crf", strconv.Itoa(cfg.Encoder.mapCRF(crf))}, encParams...)
 
-	if content.isAnimation() {
+	if cfg.ContentType.isAnimation() {
 		rec.VideoArgs = append(rec.VideoArgs, "-g", strconv.Itoa(animationGop))
 	}
 
-	rec.VideoPreset, err = recommendPreset(input, enc)
+	rec.VideoPreset, err = recommendPreset(input, cfg.Encoder)
 	if err != nil {
 		return rec, err
 	}
@@ -169,8 +188,22 @@ func getRecommendedParams(input string, compressedSource bool, enc encoderType, 
 	return rec, nil
 }
 
-func recommendationCRF(input string, compressedSource bool, content contentType) (int, error) {
-	if crf, pinned := content.profileCRF(); pinned {
+// recommendedOutputWidth returns the encoded picture width for animation
+// profiles, accounting for --resolution and --scale.
+func recommendedOutputWidth(cfg config) (int, error) {
+	srcWidth := 0
+	if cfg.Resolution == "" {
+		width, err := getWidth(cfg.InputPath)
+		if err != nil {
+			return 0, err
+		}
+		srcWidth = width
+	}
+	return outputWidth(cfg, srcWidth)
+}
+
+func recommendationCRF(input string, compressedSource bool, content contentType, outputWidth int) (int, error) {
+	if crf, pinned := content.profileCRF(outputWidth); pinned {
 		return crf, nil
 	}
 
